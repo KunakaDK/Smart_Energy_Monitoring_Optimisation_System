@@ -34,7 +34,7 @@ You should now see:
 If you don't have a requirements file yet:
 
 ```sh
-pip install streamlit pandas numpy plotly
+pip install streamlit pandas numpy plotly bcrypt streamlit_autorefresh
 ```
 
 ---

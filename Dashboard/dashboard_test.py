@@ -1,208 +1,179 @@
 import streamlit as st
 import pandas as pd
-import plotly.express as px
+import sqlite3
 import bcrypt
-from datetime import datetime, timedelta
+import plotly.express as px
+from streamlit_autorefresh import st_autorefresh
+import bcrypt
 
 # ==========================================================
-# PAGE CONFIG
+# CONFIG
 # ==========================================================
-st.set_page_config(
-    page_title="SEMOS Test Dashboard",
-    page_icon="⚡",
-    layout="wide"
+st.set_page_config(page_title="SEMOS IoT Dashboard", page_icon="⚡", layout="wide")
+DB_PATH = "../person2-mqtt-pipeline/data/energy.db"   # <- one database for users + sensor_data
+
+conn = sqlite3.connect(DB_PATH)
+cursor = conn.cursor()
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE,
+    password_hash TEXT
 )
+""")
+
+# Insert default users
+users = [
+    ("admin", bcrypt.hashpw("admin123".encode(), bcrypt.gensalt()).decode()),
+    ("zakaria", bcrypt.hashpw("semos2024".encode(), bcrypt.gensalt()).decode()),
+]
+
+for u, p in users:
+    try:
+        cursor.execute("INSERT INTO users(username, password_hash) VALUES (?, ?)", (u, p))
+    except:
+        pass  # user already exists
+
+conn.commit()
+conn.close()
+print("Users table created and initial users added.")
+
 
 # ==========================================================
-# USERS DATABASE (you can modify)
+# LOAD SENSOR DATA
 # ==========================================================
-USERS = {
-    "admin": bcrypt.hashpw("admin123".encode(), bcrypt.gensalt()),
-    "moustapha": bcrypt.hashpw("semos2024".encode(), bcrypt.gensalt()),
-}
+def load_data():
+    conn = sqlite3.connect(DB_PATH)
+    df = pd.read_sql_query("SELECT * FROM sensor_data ORDER BY timestamp DESC LIMIT 300", conn)
+    conn.close()
+
+    if df.empty:
+        return df
+
+    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+    df["time_str"] = df["timestamp"].dt.strftime("%H:%M:%S")
+    df["time_full"] = df["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S")
+    df["power"] = df["voltage"] * df["current"]
+    return df
+
 
 # ==========================================================
-# LOGIN FUNCTION
+# USER LOGIN USING DATABASE
 # ==========================================================
 def check_login(username, password):
-    if username in USERS:
-        return bcrypt.checkpw(password.encode(), USERS[username])
-    return False
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT password_hash FROM users WHERE username = ?", (username,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if row is None:
+        return False
+
+    stored_hash = row[0].encode()
+    return bcrypt.checkpw(password.encode(), stored_hash)
 
 
-# ==========================================================
-# CUSTOM CSS
-# ==========================================================
-st.markdown("""
-<style>
-.main {
-    background: linear-gradient(135deg, #0f2027, #203a43, #2c5364);
-}
-
-.login-box {
-    background: rgba(255,255,255,0.1);
-    padding: 35px;
-    border-radius: 15px;
-    box-shadow: 0 4px 25px rgba(0,0,0,0.4);
-    color: white;
-}
-
-.input-label {
-    color: white;
-    font-size: 18px;
-    font-weight: bold;
-}
-
-.login-title {
-    text-align:center;
-    font-size: 36px;
-    color: white;
-    font-weight: bold;
-}
-</style>
-""", unsafe_allow_html=True)
-
-# ==========================================================
-# LOGIN PAGE UI
-# ==========================================================
 def login_page():
-    st.markdown("<h1 class='login-title'>🔐 SEMOS — Login</h1>", unsafe_allow_html=True)
-    st.write("")
-    st.write("")
+    st.markdown("<h1 style='text-align:center;'>🔐 Login</h1>", unsafe_allow_html=True)
 
-    # Centered login
     col1, col2, col3 = st.columns([1,2,1])
-
     with col2:
-        st.markdown("<div class='login-box'>", unsafe_allow_html=True)
-
-        username = st.text_input("👤 Username", key="login_user")
-        password = st.text_input("🔑 Password", type="password", key="login_pass")
-
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
         login_btn = st.button("Login")
-
-        st.markdown("</div>", unsafe_allow_html=True)
 
         if login_btn:
             if check_login(username, password):
                 st.session_state.logged = True
                 st.session_state.username = username
-                st.success("Login successful ✔ Redirecting...")
+                st.success("Login successful!")
                 st.rerun()
             else:
                 st.error("❌ Invalid username or password")
 
 
 # ==========================================================
-# DASHBOARD PAGE
+# MAIN DASHBOARD
 # ==========================================================
 def dashboard():
+    st_autorefresh(interval=5000, key="refresh")
 
-    # --------------------------- TITLE ---------------------------
-    st.markdown("<h1 style='text-align:center; color:white;'>🔌 SEMOS — Test Dashboard</h1>", unsafe_allow_html=True)
-    st.write("")
-    st.sidebar.markdown(f"👤 Logged as **{st.session_state.username}**")
+    st.markdown("<h1 style='text-align:center;'>⚡ SEMOS — IoT Dashboard</h1>", unsafe_allow_html=True)
+    st.sidebar.success(f"Logged in as {st.session_state.username}")
+
     if st.sidebar.button("Logout"):
         st.session_state.clear()
         st.rerun()
 
-    # --------------------------- DATA ---------------------------
-    base_time = datetime.now()
-    timestamps = [base_time - timedelta(minutes=5*i) for i in range(20)]
-    timestamps = list(reversed(timestamps))
+    df = load_data()
+    if df.empty:
+        st.warning("⚠ No sensor data found.")
+        return
 
-    data = {
-        "timestamp": timestamps,
-        "voltage":  [4.8, 4.9, 5.0, 5.1, 5.0, 5.2, 5.3, 5.1, 4.9, 5.0, 4.8, 4.7, 4.9, 5.0, 5.1, 5.0, 5.2, 5.1, 5.0, 4.9],
-        "current":  [0.5, 0.52, 0.49, 0.51, 0.50, 0.55, 0.60, 0.58, 0.53, 0.52, 0.50, 0.48, 0.47, 0.49, 0.51, 0.52, 0.54, 0.53, 0.52, 0.50],
-        "temperature": [25, 25.2, 25.5, 25.7, 26, 26.2, 26.5, 26.7, 27, 27.2, 27.5, 27.8, 28, 28.3, 28.5, 28.7, 29, 29.2, 29.5, 29.7],
-        "humidity":    [45, 46, 44, 47, 48, 49, 50, 51, 50, 49, 48, 47, 46, 45, 44, 46, 47, 48, 49, 50],
-    }
+    latest = df.iloc[0]
 
-    data["power"] = [v * i for v, i in zip(data["voltage"], data["current"])]
-    df = pd.DataFrame(data)
-
-    latest = df.iloc[-1]
-
-    # --------------------------- CARDS ---------------------------
-    col1, col2, col3, col4, col5 = st.columns(5)
-
-    def metric_card(col, label, value):
-        col.markdown(f"""
-            <div class="metric-card" style="background:rgba(255,255,255,0.1); padding:20px; 
-                border-radius:15px; text-align:center; color:white; box-shadow:0 4px 20px rgba(0,0,0,0.3);">
-                <div style="font-size:28px; font-weight:bold;">{value}</div>
-                <div style="opacity:0.8; font-size:14px;">{label}</div>
-            </div>
-        """, unsafe_allow_html=True)
-
-    metric_card(col1, "Voltage (V)", f"{latest['voltage']:.2f}")
-    metric_card(col2, "Current (A)", f"{latest['current']:.2f}")
-    metric_card(col3, "Power (W)", f"{latest['power']:.2f}")
-    metric_card(col4, "Temperature (°C)", f"{latest['temperature']:.1f}")
-    metric_card(col5, "Humidity (%)", f"{latest['humidity']:.1f}")
+    # METRICS
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Voltage", f"{latest['voltage']:.2f} V")
+    c2.metric("Current", f"{latest['current']:.2f} A")
+    c3.metric("Power", f"{latest['power']:.2f} W")
+    c4.metric("Temp", f"{latest['temperature']:.1f} °C")
+    c5.metric("Humidity", f"{latest['humidity']:.1f} %")
 
     st.markdown("---")
 
-    # --------------------------- TABS ---------------------------
-    tab1, tab2 = st.tabs(["📊 Graphiques", "⚠️ Anomalies"])
+    # TABS
+    tab1, tab2 = st.tabs(["📊 Graphs", "⚠ Anomalies"])
 
+    # GRAPHS
     with tab1:
-        c1, c2 = st.columns(2)
+        g1, g2 = st.columns(2)
 
-        with c1:
-            st.subheader("Voltage (V)")
-            fig_v = px.line(df, x="timestamp", y="voltage", markers=True)
-            st.plotly_chart(fig_v, use_container_width=True)
+        with g1:
+            st.subheader("Voltage")
+            st.plotly_chart(px.line(df, x="time_str", y="voltage"), use_container_width=True)
 
-            st.subheader("Current (A)")
-            fig_i = px.line(df, x="timestamp", y="current", markers=True)
-            st.plotly_chart(fig_i, use_container_width=True)
+            st.subheader("Current")
+            st.plotly_chart(px.line(df, x="time_str", y="current"), use_container_width=True)
 
-        with c2:
-            st.subheader("Power (W)")
-            fig_p = px.line(df, x="timestamp", y="power", markers=True)
-            st.plotly_chart(fig_p, use_container_width=True)
+        with g2:
+            st.subheader("Power")
+            st.plotly_chart(px.line(df, x="time_str", y="power"), use_container_width=True)
 
-            st.subheader("Temperature (°C)")
-            fig_t = px.line(df, x="timestamp", y="temperature", markers=True)
-            st.plotly_chart(fig_t, use_container_width=True)
+            st.subheader("Temperature")
+            st.plotly_chart(px.line(df, x="time_str", y="temperature"), use_container_width=True)
 
-            st.subheader("Humidity (%)")
-            fig_h = px.line(df, x="timestamp", y="humidity", markers=True)
-            st.plotly_chart(fig_h, use_container_width=True)
+            st.subheader("Humidity")
+            st.plotly_chart(px.line(df, x="time_str", y="humidity"), use_container_width=True)
 
-    # --------------------------- ANOMALIES ---------------------------
-    def detect_anomalies(df):
-        anomalies = []
-        for _, row in df.iterrows():
-            if row["voltage"] < 3.0 or row["voltage"] > 5.5:
-                anomalies.append(("Voltage hors plage", row["timestamp"], row["voltage"]))
-
-            if row["current"] > 2.0:
-                anomalies.append(("Courant trop élevé", row["timestamp"], row["current"]))
-
-            if row["temperature"] > 50:
-                anomalies.append(("Température élevée", row["timestamp"], row["temperature"]))
-
-            if row["humidity"] < 10 or row["humidity"] > 90:
-                anomalies.append(("Humidité anormale", row["timestamp"], row["humidity"]))
-
-        return pd.DataFrame(anomalies, columns=["Problème", "Timestamp", "Valeur"])
-
+    # ANOMALIES
     with tab2:
-        st.subheader("Liste des anomalies détectées")
-        anomalies_df = detect_anomalies(df)
+        anomalies = []
 
-        if anomalies_df.empty:
-            st.success("✅ Aucune anomalie détectée.")
+        for _, r in df.iterrows():
+            if r["voltage"] < 3 or r["voltage"] > 5.5:
+                anomalies.append(("Voltage out of range", r["time_full"], r["voltage"]))
+            if r["current"] > 2:
+                anomalies.append(("High current", r["time_full"], r["current"]))
+            if r["temperature"] > 50:
+                anomalies.append(("High temperature", r["time_full"], r["temperature"]))
+            if r["humidity"] < 10 or r["humidity"] > 90:
+                anomalies.append(("Humidity abnormal", r["time_full"], r["humidity"]))
+
+        if anomalies:
+            st.error(f"⚠ {len(anomalies)} anomalies found")
+            st.dataframe(pd.DataFrame(anomalies, columns=["Issue", "Timestamp", "Value"]))
         else:
-            st.error(f"{len(anomalies_df)} anomalies détectées")
-            st.dataframe(anomalies_df, use_container_width=True)
+            st.success("✅ No anomalies detected")
+
+    st.markdown("### 📄 Raw Data (Clean Format)")
+    st.dataframe(df[["time_full", "voltage", "current", "power", "temperature", "humidity"]], use_container_width=True)
 
 
 # ==========================================================
-# APP ROUTING
+# ROUTING
 # ==========================================================
 if "logged" not in st.session_state:
     st.session_state.logged = False
