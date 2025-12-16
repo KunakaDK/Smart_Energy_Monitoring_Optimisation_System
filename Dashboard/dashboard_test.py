@@ -98,7 +98,7 @@ def login_page():
 # MAIN DASHBOARD
 # ==========================================================
 def dashboard():
-    st_autorefresh(interval=5000, key="refresh")
+    st_autorefresh(interval=4000, key="refresh")
 
     st.markdown("<h1 style='text-align:center;'>⚡ SEMOS — IoT Dashboard</h1>", unsafe_allow_html=True)
     st.sidebar.success(f"Logged in as {st.session_state.username}")
@@ -153,7 +153,7 @@ def dashboard():
         anomalies = []
 
         for _, r in df.iterrows():
-            if r["voltage"] < 3 or r["voltage"] > 5.5:
+            if r["voltage"] < 2.9 or r["voltage"] > 5.5:
                 anomalies.append(("Voltage out of range", r["time_full"], r["voltage"]))
             if r["current"] > 2:
                 anomalies.append(("High current", r["time_full"], r["current"]))
