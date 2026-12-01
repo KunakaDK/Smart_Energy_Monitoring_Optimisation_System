@@ -1,6 +1,8 @@
+"""Print the number of stored readings (run from the pipeline/ folder)."""
+
 import sqlite3
 
-conn = sqlite3.connect('data/energy.db')
+conn = sqlite3.connect("data/energy.db")
 cursor = conn.cursor()
 cursor.execute("SELECT COUNT(*) FROM sensor_data")
 count = cursor.fetchone()[0]
